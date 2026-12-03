@@ -1,27 +1,23 @@
 #!/usr/bin/env python3
 """Refresh music.json, the data the Music tab is drawn from.
 
-.github/workflows/music-stats.yml runs this every day just after midnight
-Beijing time with --snapshot, and without it on pushes and manual runs.
+.github/workflows/music-stats.yml runs this every day at 10:30 Beijing time
+with --daily (NetEase refreshes its dashboard numbers at 9:00), and without
+it on pushes and manual runs.
 
 music.json holds:
-  streams   total plays, from the NetEase musician dashboard. Needs a logged-in
-            cookie in NETEASE_COOKIE (a GitHub Actions secret); otherwise the
-            last value is kept.
-  likes     all-time likes (red hearts), including songs that went offline.
-            Not wired up yet: it stays null and the page hides it.
-  top       the three most-liked songs that are online now
-  latest    the newest release
-  daily     one entry per Beijing day: streams and likes gained that day
-  snapshot  the totals the next daily entry is measured against
+  streams  all-time plays                       (dashboard)
+  likes    all-time likes, offline songs included (dashboard, "collect")
+  top      the three most-played songs, each with all-time streams (dashboard)
+           and likes (public)
+  latest   the newest release                   (public)
+  daily    one entry per Beijing day: plays and likes NetEase reports for
+           that day (dashboard, recorded only with --daily)
 
-Daily likes come from the public per-song like counts. Offline songs can't
-gain likes, so the songs that are online cover every new like.
-
-If the public data can't be read, nothing is written and the script exits 1.
-If only the dashboard fails (usually an expired login), everything else still
-updates and the script exits 1 so GitHub sends a notice. The cookie is never
-printed.
+The dashboard needs a logged-in cookie in NETEASE_COOKIE (a GitHub Actions
+secret). Without it, or if it has expired, only the public parts update, the
+rest keep their last values, and an expired login exits 1 so GitHub sends a
+notice. The cookie is never printed, and earnings fields are never read.
 """
 import argparse
 import datetime
@@ -39,21 +35,25 @@ DATA = Path(__file__).resolve().parent.parent / "music.json"
 BEIJING = datetime.timezone(datetime.timedelta(hours=8))
 UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36"
 KEEP_DAYS = 400
-# A daily entry is only recorded when the previous snapshot is about a day old,
-# so a late or skipped scheduled run leaves a gap instead of a wrong number.
-MIN_GAP, MAX_GAP = datetime.timedelta(hours=20), datetime.timedelta(hours=28)
 
 
-def request(path, cookie=None):
+def request(path, cookie=None, form=None):
     headers = {"User-Agent": UA, "Referer": "https://music.163.com/"}
     data = None
     if cookie:  # dashboard endpoints want a form POST with the login cookie
         headers["Cookie"] = cookie
         headers["Content-Type"] = "application/x-www-form-urlencoded"
-        data = urllib.parse.urlencode({}).encode()
+        data = urllib.parse.urlencode(form or {}).encode()
     req = urllib.request.Request("https://music.163.com" + path, data=data, headers=headers)
     with urllib.request.urlopen(req, timeout=30) as resp:
         return json.load(resp)
+
+
+def dashboard(path, cookie, form=None):
+    body = request(path, cookie, form)
+    if body.get("code") != 200 or not isinstance(body.get("data"), dict):
+        raise ValueError(f"{path} answered code={body.get('code')} message={body.get('message')!r}")
+    return body["data"]
 
 
 def cover(url):
@@ -65,29 +65,10 @@ def cover(url):
 
 
 def fetch_public():
-    """Online songs with their like counts, and the newest release."""
-    artist = request(f"/api/v1/artist/{ARTIST_ID}")
-    songs = artist["hotSongs"]
+    """Online songs and the newest release."""
+    songs = request(f"/api/v1/artist/{ARTIST_ID}")["hotSongs"]
     if not songs:
         raise ValueError("no songs returned")
-
-    def likes(song_id):
-        body = request(f"/api/song/red/count?songId={song_id}")
-        count = body["data"]["count"]
-        if not isinstance(count, int):
-            raise ValueError(f"bad like count for {song_id}: {body}")
-        return count
-
-    with ThreadPoolExecutor(4) as pool:
-        counts = list(pool.map(likes, [s["id"] for s in songs]))
-    song_likes = {str(s["id"]): c for s, c in zip(songs, counts)}
-
-    ranked = sorted(zip(songs, counts), key=lambda pair: -pair[1])[:3]
-    top = [
-        {"id": s["id"], "name": s["name"], "likes": c, "cover": cover(s["al"].get("picUrl"))}
-        for s, c in ranked
-    ]
-
     albums = request(f"/api/artist/albums/{ARTIST_ID}?limit=500")["hotAlbums"]
     if not albums:
         raise ValueError("no releases returned")
@@ -99,52 +80,57 @@ def fetch_public():
         "date": released.isoformat(),
         "cover": cover(newest.get("picUrl")),
     }
-    return song_likes, top, latest
+    return songs, latest
 
 
-def fetch_streams(raw_cookie):
-    cookie = raw_cookie.strip()
-    if "=" not in cookie:  # just the MUSIC_U value
-        cookie = f"MUSIC_U={cookie}"
-    body = request("/api/creator/musician/statistic/data/overview/get", cookie + "; os=pc; appver=2.10.13")
-    total = (body.get("data") or {}).get("totalPlayCount")
-    if body.get("code") != 200 or not isinstance(total, int) or total <= 0:
-        raise ValueError(f"dashboard answered code={body.get('code')} message={body.get('message')!r}")
-    return total
+def public_likes(song_id):
+    count = request(f"/api/song/red/count?songId={song_id}")["data"]["count"]
+    if not isinstance(count, int):
+        raise ValueError(f"bad like count for {song_id}")
+    return count
 
 
-def take_snapshot(data, now, streams_now, song_likes):
-    """Turn the gap since the last snapshot into one daily entry, then re-snapshot."""
-    snap = data.get("snapshot")
-    if snap:
-        age = now - datetime.datetime.fromisoformat(snap["at"])
-        if age < MIN_GAP:
-            print(f"last snapshot is only {age} old, keeping it")
-            return
-        if age <= MAX_GAP:
-            day = (now.astimezone(BEIJING) - datetime.timedelta(hours=12)).date().isoformat()
-            before = snap.get("songLikes") or {}
-            common = [sid for sid in song_likes if sid in before]
-            entry = {
-                "date": day,
-                "streams": streams_now - snap["streams"] if streams_now is not None and snap.get("streams") is not None else None,
-                "likes": sum(song_likes[sid] - before[sid] for sid in common) if common else None,
-            }
-            daily = [d for d in data.get("daily", []) if d["date"] != day] + [entry]
-            data["daily"] = sorted(daily, key=lambda d: d["date"])[-KEEP_DAYS:]
-            print("daily entry:", entry)
-        else:
-            print(f"last snapshot is {age} old, starting a fresh one")
-    data["snapshot"] = {
-        "at": now.isoformat(timespec="seconds"),
-        "streams": streams_now,
-        "songLikes": song_likes,
+def fetch_dashboard(cookie, songs):
+    """All-time totals, yesterday's numbers, and the three most-played songs."""
+    total = dashboard("/api/nmusician/statistics/songs/total", cookie)
+    yesterday = dashboard("/api/nmusician/statistics/songs/daily", cookie)["indexs"]
+
+    def plays(song):
+        data = dashboard(
+            "/api/nmusician/production/song/statistics/get",
+            cookie,
+            {"songId": song["id"], "artistId": ARTIST_ID},
+        )
+        return data.get("playCount") or 0
+
+    with ThreadPoolExecutor(4) as pool:
+        counts = list(pool.map(plays, songs))
+    ranked = sorted(zip(songs, counts), key=lambda pair: -pair[1])[:3]
+    top = [
+        {
+            "id": s["id"],
+            "name": s["name"],
+            "streams": c,
+            "likes": public_likes(s["id"]),
+            "cover": cover(s["al"].get("picUrl")),
+        }
+        for s, c in ranked
+    ]
+
+    streams, likes = total.get("play"), total.get("collect")
+    if not (isinstance(streams, int) and streams > 0 and isinstance(likes, int) and likes > 0):
+        raise ValueError("dashboard totals look wrong")
+    return {
+        "streams": streams,
+        "likes": likes,
+        "top": top,
+        "yesterday": {"streams": yesterday.get("play"), "likes": yesterday.get("collect")},
     }
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--snapshot", action="store_true", help="record the daily snapshot (scheduled run)")
+    parser.add_argument("--daily", action="store_true", help="record yesterday's numbers (scheduled run)")
     args = parser.parse_args()
 
     data = json.loads(DATA.read_text(encoding="utf-8")) if DATA.exists() else {}
@@ -152,33 +138,34 @@ def main():
     status = 0
 
     try:
-        song_likes, top, latest = fetch_public()
+        songs, latest = fetch_public()
     except Exception as exc:  # network error, blocked request, changed API
         print(f"::error::Could not read public NetEase data, leaving music.json unchanged: {exc}")
         return 1
+    data["latest"] = latest
 
-    fresh_streams = None
-    cookie = os.environ.get("NETEASE_COOKIE", "")
-    if cookie.strip():
+    raw = os.environ.get("NETEASE_COOKIE", "").strip()
+    if raw:
+        cookie = (raw if "=" in raw else f"MUSIC_U={raw}") + "; os=pc; appver=2.10.13"
         try:
-            fresh_streams = fetch_streams(cookie)
+            dash = fetch_dashboard(cookie, songs)
+            data["streams"], data["likes"], data["top"] = dash["streams"], dash["likes"], dash["top"]
+            if args.daily:
+                day = (datetime.datetime.now(BEIJING).date() - datetime.timedelta(days=1)).isoformat()
+                entry = {"date": day, **dash["yesterday"]}
+                daily = [d for d in data.get("daily", []) if d["date"] != day] + [entry]
+                data["daily"] = sorted(daily, key=lambda d: d["date"])[-KEEP_DAYS:]
+                print("daily entry:", entry)
         except Exception as exc:
-            print(f"::error::Could not read streams (has the NetEase login expired?): {exc}")
+            print(f"::error::Could not read the musician dashboard (has the NetEase login expired?): {exc}")
             status = 1
     else:
-        print("::warning::NETEASE_COOKIE is not set, so streams keep their last value.")
+        print("::warning::NETEASE_COOKIE is not set, so dashboard numbers keep their last values.")
 
-    if fresh_streams is not None:
-        data["streams"] = fresh_streams
-    data.setdefault("streams", None)
-    data.setdefault("likes", None)
-    data["top"] = top
-    data["latest"] = latest
+    data.pop("snapshot", None)
     data.setdefault("daily", [])
-    if args.snapshot:
-        take_snapshot(data, datetime.datetime.now(datetime.timezone.utc), fresh_streams, song_likes)
-
-    print("streams:", data["streams"], "| top:", [t["name"] for t in top], "| latest:", latest["name"])
+    print("streams:", data.get("streams"), "| likes:", data.get("likes"),
+          "| top:", [t["name"] for t in data.get("top", [])], "| latest:", latest["name"])
     if json.dumps(data, sort_keys=True) != before:
         DATA.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
         print("updated music.json")

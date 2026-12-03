@@ -31,15 +31,17 @@
     const zh = document.body.classList.contains('zh');
     const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     const T = zh ? {
+        streams: n => `${n} 播放`,
         likes: n => `${n} 红心`,
         day: d => `${d.getUTCMonth() + 1}月${d.getUTCDate()}日`,
         released: d => `${d.getUTCFullYear()}年${d.getUTCMonth() + 1}月`,
-        empty: '统计满一天后，这里会开始显示每天的数据。',
+        empty: '每天的数据会从明天开始显示。',
     } : {
+        streams: n => `${n} streams`,
         likes: n => `${n} likes`,
         day: d => `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`,
         released: d => `${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`,
-        empty: 'Daily numbers show up here after the first full day.',
+        empty: 'Daily numbers start showing up tomorrow.',
     };
     const fmt = n => Number(n).toLocaleString('en-US');
     const toDate = s => new Date(s + 'T00:00:00Z');
@@ -83,7 +85,8 @@
         top.textContent = '';
         (data.top || []).forEach(s => {
             const li = document.createElement('li');
-            li.append(songRow(s, `https://music.163.com/song?id=${s.id}`, T.likes(fmt(s.likes))));
+            const meta = (s.streams != null ? T.streams(fmt(s.streams)) + ' · ' : '') + T.likes(fmt(s.likes));
+            li.append(songRow(s, `https://music.163.com/song?id=${s.id}`, meta));
             top.append(li);
         });
         const latest = pick('latest');
