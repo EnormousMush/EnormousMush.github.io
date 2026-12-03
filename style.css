@@ -586,6 +586,14 @@ a.song-row:hover .song-name {
     color: #8a3a74;
 }
 
+.charted-block {
+    margin-top: 28px;
+}
+
+.charted-block[hidden] {
+    display: none;
+}
+
 .song-meta {
     font-family: 'JetBrains Mono', monospace;
     font-size: 11px;

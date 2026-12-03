@@ -36,5 +36,19 @@
   "name": "A HILLSIDE EVERGREEN",
   "date": "2026-11-27",
   "cover": "https://p1.music.126.net/cdabJEg52CW_3WPiBOpwEw==/109951174357374680.jpg?param=112y112"
- }
+ },
+ "charted": [
+  {
+   "id": 1841800500,
+   "name": "Redbone",
+   "board": "飙升榜1次",
+   "cover": "https://p1.music.126.net/WgKSVBBl_qTrIX3u6LZTsw==/109951165941604250.jpg?param=112y112"
+  },
+  {
+   "id": 1806297844,
+   "name": "Wishes",
+   "board": "飙升榜1次",
+   "cover": "https://p1.music.126.net/461jv4nvVOy4N67Pztl__A==/109951165559084295.jpg?param=112y112"
+  }
+ ]
 }

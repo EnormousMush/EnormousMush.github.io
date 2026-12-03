@@ -10,6 +10,7 @@ music.json holds:
   likes    all-time likes, offline songs included (dashboard, "collect")
   top      the three most-played songs, each with all-time streams (dashboard)
            and likes (public)
+  charted  songs that made a NetEase chart        (dashboard)
   latest   the newest release                   (public)
   daily    one entry per Beijing day: plays and likes NetEase reports for
            that day (dashboard, recorded only with --daily)
@@ -101,10 +102,17 @@ def fetch_dashboard(cookie, songs):
             cookie,
             {"songId": song["id"], "artistId": ARTIST_ID},
         )
-        return data.get("playCount") or 0
+        return data.get("playCount") or 0, (data.get("boardInfo") or "").strip()
 
     with ThreadPoolExecutor(4) as pool:
-        counts = list(pool.map(plays, songs))
+        stats = list(pool.map(plays, songs))
+    counts = [count for count, _ in stats]
+    # Songs that made a NetEase chart, e.g. boardInfo "飙升榜1次".
+    charted = [
+        {"id": s["id"], "name": s["name"], "board": board, "cover": cover(s["al"].get("picUrl"))}
+        for s, (count, board) in sorted(zip(songs, stats), key=lambda pair: -pair[1][0])
+        if board
+    ]
     ranked = sorted(zip(songs, counts), key=lambda pair: -pair[1])[:3]
     top = [
         {
@@ -124,6 +132,7 @@ def fetch_dashboard(cookie, songs):
         "streams": streams,
         "likes": likes,
         "top": top,
+        "charted": charted,
         "yesterday": {"streams": yesterday.get("play"), "likes": yesterday.get("collect")},
     }
 
@@ -150,6 +159,7 @@ def main():
         try:
             dash = fetch_dashboard(cookie, songs)
             data["streams"], data["likes"], data["top"] = dash["streams"], dash["likes"], dash["top"]
+            data["charted"] = dash["charted"]
             if args.daily:
                 day = (datetime.datetime.now(BEIJING).date() - datetime.timedelta(days=1)).isoformat()
                 entry = {"date": day, **dash["yesterday"]}
