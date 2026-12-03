@@ -1,33 +1,46 @@
 #!/usr/bin/env python3
-"""Refresh the NetEase Music numbers on the Music tab.
+"""Refresh music.json, the data the Music tab is drawn from.
 
-Run daily by .github/workflows/music-stats.yml. It rewrites the elements
-marked data-stat="..." in index.html and zh/index.html:
+.github/workflows/music-stats.yml runs this every day just after midnight
+Beijing time with --snapshot, and without it on pushes and manual runs.
 
-- followers, songs, first release, latest release: public artist data.
-- streams: total plays from the NetEase musician dashboard. This needs a
-  logged-in cookie in the NETEASE_COOKIE environment variable (a GitHub
-  Actions secret). Without it, streams keep their last value.
+music.json holds:
+  streams   total plays, from the NetEase musician dashboard. Needs a logged-in
+            cookie in NETEASE_COOKIE (a GitHub Actions secret); otherwise the
+            last value is kept.
+  likes     all-time likes (red hearts), including songs that went offline.
+            Not wired up yet: it stays null and the page hides it.
+  top       the three most-liked songs that are online now
+  latest    the newest release
+  daily     one entry per Beijing day: streams and likes gained that day
+  snapshot  the totals the next daily entry is measured against
 
-Nothing is written unless every page can be updated, so a failure leaves the
-site on its last good numbers. The cookie is never printed.
+Daily likes come from the public per-song like counts. Offline songs can't
+gain likes, so the songs that are online cover every new like.
+
+If the public data can't be read, nothing is written and the script exits 1.
+If only the dashboard fails (usually an expired login), everything else still
+updates and the script exits 1 so GitHub sends a notice. The cookie is never
+printed.
 """
+import argparse
 import datetime
-import html
 import json
 import os
-import re
 import sys
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ARTIST_ID = 34179253  # "Frand" on music.163.com
-ROOT = Path(__file__).resolve().parent.parent
-PAGES = {"en": ROOT / "index.html", "zh": ROOT / "zh" / "index.html"}
-CHINA_TZ = datetime.timezone(datetime.timedelta(hours=8))
-MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
+DATA = Path(__file__).resolve().parent.parent / "music.json"
+BEIJING = datetime.timezone(datetime.timedelta(hours=8))
 UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36"
+KEEP_DAYS = 400
+# A daily entry is only recorded when the previous snapshot is about a day old,
+# so a late or skipped scheduled run leaves a gap instead of a wrong number.
+MIN_GAP, MAX_GAP = datetime.timedelta(hours=20), datetime.timedelta(hours=28)
 
 
 def request(path, cookie=None):
@@ -42,31 +55,46 @@ def request(path, cookie=None):
         return json.load(resp)
 
 
+def cover(url):
+    return url.replace("http://", "https://") + "?param=112y112" if url else None
+
+
 def fetch_public():
-    fans = request(f"/api/artist/follow/count/get?id={ARTIST_ID}")["data"]["fansCnt"]
-    albums = request(f"/api/artist/albums/{ARTIST_ID}?limit=500")
-    songs = albums["artist"]["musicSize"]
-    releases = albums["hotAlbums"]
-    if not (isinstance(fans, int) and fans > 0 and isinstance(songs, int) and songs > 0 and releases):
-        raise ValueError(f"unexpected data: fans={fans!r} songs={songs!r} releases={len(releases)}")
+    """Online songs with their like counts, and the newest release."""
+    artist = request(f"/api/v1/artist/{ARTIST_ID}")
+    songs = artist["hotSongs"]
+    if not songs:
+        raise ValueError("no songs returned")
 
-    def date(ms):
-        return datetime.datetime.fromtimestamp(ms / 1000, CHINA_TZ).date()
+    def likes(song_id):
+        body = request(f"/api/song/red/count?songId={song_id}")
+        count = body["data"]["count"]
+        if not isinstance(count, int):
+            raise ValueError(f"bad like count for {song_id}: {body}")
+        return count
 
-    latest = max(releases, key=lambda a: a["publishTime"])
-    first = date(min(a["publishTime"] for a in releases))
-    when = date(latest["publishTime"])
-    shared = {
-        "followers": f"{fans:,}",
-        "songs": str(songs),
-        "since": str(first.year),
-        "latest": latest["name"],
+    with ThreadPoolExecutor(4) as pool:
+        counts = list(pool.map(likes, [s["id"] for s in songs]))
+    song_likes = {str(s["id"]): c for s, c in zip(songs, counts)}
+
+    ranked = sorted(zip(songs, counts), key=lambda pair: -pair[1])[:3]
+    top = [
+        {"id": s["id"], "name": s["name"], "likes": c, "cover": cover(s["al"].get("picUrl"))}
+        for s, c in ranked
+    ]
+
+    albums = request(f"/api/artist/albums/{ARTIST_ID}?limit=500")["hotAlbums"]
+    if not albums:
+        raise ValueError("no releases returned")
+    newest = max(albums, key=lambda a: a["publishTime"])
+    released = datetime.datetime.fromtimestamp(newest["publishTime"] / 1000, BEIJING).date()
+    latest = {
+        "id": newest["id"],
+        "name": newest["name"],
+        "date": released.isoformat(),
+        "cover": cover(newest.get("picUrl")),
     }
-    values = {
-        "en": {**shared, "latest-date": f"{MONTHS[when.month - 1]} {when.year}"},
-        "zh": {**shared, "latest-date": f"{when.year} 年 {when.month} 月"},
-    }
-    return values, f"https://music.163.com/album?id={latest['id']}"
+    return song_likes, top, latest
 
 
 def fetch_streams(raw_cookie):
@@ -80,56 +108,76 @@ def fetch_streams(raw_cookie):
     return total
 
 
-def fill(text, key, value):
-    pattern = re.compile(r'(<(\w+)\b[^>]*\bdata-stat="%s"[^>]*>)(.*?)(</\2>)' % re.escape(key), re.S)
-    text, count = pattern.subn(lambda m: m.group(1) + html.escape(value, quote=False) + m.group(4), text)
-    if count == 0:
-        raise ValueError(f'no element with data-stat="{key}"')
-    return text
-
-
-def set_href(text, key, url):
-    tag = re.compile(r'<a\b[^>]*\bdata-stat="%s"[^>]*>' % re.escape(key))
-    return tag.sub(lambda m: re.sub(r'href="[^"]*"', f'href="{url}"', m.group(0)), text)
+def take_snapshot(data, now, streams_now, song_likes):
+    """Turn the gap since the last snapshot into one daily entry, then re-snapshot."""
+    snap = data.get("snapshot")
+    if snap:
+        age = now - datetime.datetime.fromisoformat(snap["at"])
+        if age < MIN_GAP:
+            print(f"last snapshot is only {age} old, keeping it")
+            return
+        if age <= MAX_GAP:
+            day = (now.astimezone(BEIJING) - datetime.timedelta(hours=12)).date().isoformat()
+            before = snap.get("songLikes") or {}
+            common = [sid for sid in song_likes if sid in before]
+            entry = {
+                "date": day,
+                "streams": streams_now - snap["streams"] if streams_now is not None and snap.get("streams") is not None else None,
+                "likes": sum(song_likes[sid] - before[sid] for sid in common) if common else None,
+            }
+            daily = [d for d in data.get("daily", []) if d["date"] != day] + [entry]
+            data["daily"] = sorted(daily, key=lambda d: d["date"])[-KEEP_DAYS:]
+            print("daily entry:", entry)
+        else:
+            print(f"last snapshot is {age} old, starting a fresh one")
+    data["snapshot"] = {
+        "at": now.isoformat(timespec="seconds"),
+        "streams": streams_now,
+        "songLikes": song_likes,
+    }
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--snapshot", action="store_true", help="record the daily snapshot (scheduled run)")
+    args = parser.parse_args()
+
+    data = json.loads(DATA.read_text(encoding="utf-8")) if DATA.exists() else {}
+    before = json.dumps(data, sort_keys=True)
     status = 0
+
     try:
-        values, latest_url = fetch_public()
+        song_likes, top, latest = fetch_public()
     except Exception as exc:  # network error, blocked request, changed API
-        print(f"::error::Could not read public NetEase stats, leaving the site unchanged: {exc}")
+        print(f"::error::Could not read public NetEase data, leaving music.json unchanged: {exc}")
         return 1
 
+    fresh_streams = None
     cookie = os.environ.get("NETEASE_COOKIE", "")
     if cookie.strip():
         try:
-            streams = f"{fetch_streams(cookie):,}"
-            for lang in values:
-                values[lang]["streams"] = streams
+            fresh_streams = fetch_streams(cookie)
         except Exception as exc:
-            # Most likely the login expired: keep the old streams number, update the rest,
-            # and fail the run so GitHub emails a notice.
             print(f"::error::Could not read streams (has the NetEase login expired?): {exc}")
             status = 1
     else:
         print("::warning::NETEASE_COOKIE is not set, so streams keep their last value.")
 
-    print("NetEase:", values["en"], latest_url)
-    # Build both pages first so a problem in one never leaves the other half-updated.
-    updated = {}
-    for lang, path in PAGES.items():
-        before = path.read_text(encoding="utf-8")
-        after = before
-        for key, value in values[lang].items():
-            after = fill(after, key, value)
-        after = set_href(after, "latest", latest_url)
-        if after != before:
-            updated[path] = after
-    for path, text in updated.items():
-        path.write_text(text, encoding="utf-8")
-        print(f"updated {path.relative_to(ROOT)}")
-    if not updated:
+    if fresh_streams is not None:
+        data["streams"] = fresh_streams
+    data.setdefault("streams", None)
+    data.setdefault("likes", None)
+    data["top"] = top
+    data["latest"] = latest
+    data.setdefault("daily", [])
+    if args.snapshot:
+        take_snapshot(data, datetime.datetime.now(datetime.timezone.utc), fresh_streams, song_likes)
+
+    print("streams:", data["streams"], "| top:", [t["name"] for t in top], "| latest:", latest["name"])
+    if json.dumps(data, sort_keys=True) != before:
+        DATA.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+        print("updated music.json")
+    else:
         print("no change")
     return status
 

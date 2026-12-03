@@ -1,10 +1,11 @@
 name: Update music stats
 
-# Refreshes the NetEase Music numbers on the Music tab once a day.
-# It only commits when a number actually changed.
+# Refreshes music.json, the data behind the Music tab.
+# The scheduled run (00:05 Beijing time) also records the day's streams and likes.
+# It only commits when something actually changed.
 on:
   schedule:
-    - cron: "23 8 * * *"
+    - cron: "5 16 * * *"
   workflow_dispatch:
   push:
     branches: [main]
@@ -28,17 +29,19 @@ jobs:
       - name: Fetch numbers from NetEase
         env:
           NETEASE_COOKIE: ${{ secrets.NETEASE_COOKIE }}
-        run: python3 scripts/update_music_stats.py
+          SNAPSHOT: ${{ github.event_name == 'schedule' && '--snapshot' || '' }}
+        run: python3 scripts/update_music_stats.py $SNAPSHOT
 
       # Runs even if streams failed (expired login), so the public numbers still update.
       - name: Commit if anything changed
         if: success() || failure()
         run: |
-          if git diff --quiet; then
-            echo "Numbers unchanged."
+          git add music.json
+          if git diff --cached --quiet; then
+            echo "Nothing changed."
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -am "Update music stats from NetEase"
+          git commit -m "Update music stats from NetEase"
           git push

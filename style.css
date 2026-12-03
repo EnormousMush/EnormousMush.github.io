@@ -512,6 +512,10 @@ a.contact-item:hover {
     flex-direction: column;
 }
 
+.stat[hidden] {
+    display: none;
+}
+
 .stat-num {
     font-family: 'Instrument Serif', serif;
     font-size: 52px;
@@ -528,15 +532,158 @@ a.contact-item:hover {
     margin-top: 8px;
 }
 
-.music-latest {
-    margin-bottom: 8px;
+.music-cols {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 32px 48px;
+    margin-bottom: 40px;
 }
 
-.stat-note {
+.song-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+a.song-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    border: none;
+    color: inherit;
+}
+
+.song-row img {
+    width: 48px;
+    height: 48px;
+    object-fit: cover;
+    display: block;
+    flex-shrink: 0;
+    background: #efe7ec;
+}
+
+.song-text {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.song-name {
+    font-size: 15px;
+    line-height: 1.3;
+    color: #231c21;
+    overflow-wrap: anywhere;
+    transition: color 0.2s ease;
+}
+
+a.song-row:hover .song-name {
+    color: #8a3a74;
+}
+
+.song-meta {
     font-family: 'JetBrains Mono', monospace;
     font-size: 11px;
-    color: #9a8f96;
-    margin-top: 22px;
+    color: #8c8088;
+    margin-top: 3px;
+}
+
+.daily-chart .group-heading {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 12px;
+}
+
+.chart-latest {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px;
+    color: #8c8088;
+    white-space: nowrap;
+}
+
+.chart-area {
+    position: relative;
+    min-height: 40px;
+}
+
+.chart-area svg {
+    display: block;
+    overflow: visible;
+}
+
+.chart-grid {
+    stroke: #e7dde3;
+    stroke-width: 1;
+}
+
+.chart-tick,
+.chart-date {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10px;
+    fill: #8c8088;
+}
+
+.chart-bar path {
+    fill: #8a3a74;
+    transition: opacity 0.15s ease;
+}
+
+.chart-bar:hover path,
+.chart-bar:focus path {
+    opacity: 0.7;
+}
+
+.chart-bar:focus {
+    outline: none;
+}
+
+.chart-hit {
+    fill: transparent;
+}
+
+.chart-tip {
+    display: none;
+    position: absolute;
+    pointer-events: none;
+    transform: translate(-50%, calc(-100% - 6px));
+    background: #fffdfe;
+    border: 1px solid rgba(0, 0, 0, 0.1);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.08);
+    border-radius: 4px;
+    padding: 5px 9px;
+    white-space: nowrap;
+    line-height: 1.35;
+    z-index: 2;
+}
+
+.chart-tip strong {
+    display: block;
+    font-size: 13px;
+    font-weight: 600;
+    color: #150f13;
+}
+
+.chart-tip span {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 10.5px;
+    color: #8c8088;
+}
+
+.chart-empty {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11.5px;
+    color: #8c8088;
+    padding: 16px 0;
+    border-top: 1px solid #e7dde3;
+}
+
+.music-link {
+    display: flex;
+    justify-content: center;
+    margin-top: 4px;
 }
 
 @media (max-width: 700px) {
@@ -548,6 +695,10 @@ a.contact-item:hover {
 
     .stat-num {
         font-size: 40px;
+    }
+
+    .music-cols {
+        grid-template-columns: 1fr;
     }
 }
 
