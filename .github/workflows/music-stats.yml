@@ -1,0 +1,44 @@
+name: Update music stats
+
+# Refreshes the NetEase Music numbers on the Music tab once a day.
+# It only commits when a number actually changed.
+on:
+  schedule:
+    - cron: "23 8 * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - scripts/update_music_stats.py
+      - .github/workflows/music-stats.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: music-stats
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch numbers from NetEase
+        env:
+          NETEASE_COOKIE: ${{ secrets.NETEASE_COOKIE }}
+        run: python3 scripts/update_music_stats.py
+
+      # Runs even if streams failed (expired login), so the public numbers still update.
+      - name: Commit if anything changed
+        if: success() || failure()
+        run: |
+          if git diff --quiet; then
+            echo "Numbers unchanged."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "Update music stats from NetEase"
+          git push

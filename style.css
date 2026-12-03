@@ -499,6 +499,58 @@ a.contact-item:hover {
     margin-bottom: 12px;
 }
 
+/* ---------- Music ---------- */
+.stat-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 22px 64px;
+    margin: 6px 0 30px;
+}
+
+.stat {
+    display: flex;
+    flex-direction: column;
+}
+
+.stat-num {
+    font-family: 'Instrument Serif', serif;
+    font-size: 52px;
+    line-height: 1;
+    color: #150f13;
+}
+
+.stat-label {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #8c8088;
+    margin-top: 8px;
+}
+
+.music-latest {
+    margin-bottom: 8px;
+}
+
+.stat-note {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 11px;
+    color: #9a8f96;
+    margin-top: 22px;
+}
+
+@media (max-width: 700px) {
+    .stat-row {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 22px 20px;
+    }
+
+    .stat-num {
+        font-size: 40px;
+    }
+}
+
 /* ---------- Footer ---------- */
 footer {
     text-align: center;
