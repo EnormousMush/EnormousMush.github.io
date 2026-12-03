@@ -27,6 +27,7 @@ import argparse
 import datetime
 import json
 import os
+import re
 import sys
 import urllib.parse
 import urllib.request
@@ -56,7 +57,11 @@ def request(path, cookie=None):
 
 
 def cover(url):
-    return url.replace("http://", "https://") + "?param=112y112" if url else None
+    # NetEase answers with a random image server (p1, p2, ...); pin one so the file
+    # only changes when the cover itself does.
+    if not url:
+        return None
+    return re.sub(r"^https?://p\d+\.music\.126\.net/", "https://p1.music.126.net/", url) + "?param=112y112"
 
 
 def fetch_public():
