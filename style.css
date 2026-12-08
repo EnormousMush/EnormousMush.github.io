@@ -469,7 +469,7 @@ a.contact-item:hover {
 .link-list {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 7px;
     margin-bottom: 36px;
 }
 
@@ -485,6 +485,18 @@ a.contact-item:hover {
 .link-list a:hover {
     color: #8a3a74;
     border-color: #8a3a74;
+}
+
+.link-list a.contact-item {
+    font-family: inherit;
+    font-size: 13.5px;
+    color: #8a3a74;
+    border: none;
+    padding-bottom: 0;
+}
+
+.link-list a.contact-item:hover {
+    color: #662a56;
 }
 
 .subsection {
