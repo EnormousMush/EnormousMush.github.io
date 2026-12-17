@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Refresh music.json, the data the Music tab is drawn from.
 
-.github/workflows/music-stats.yml runs this every day at 10:30 Beijing time
-with --daily (NetEase refreshes its dashboard numbers at 9:00), and without
-it on pushes and manual runs.
+.github/workflows/music-stats.yml runs this several times a day, because GitHub
+can start a scheduled run many hours late. NetEase publishes each day's numbers
+at 9:00 Beijing time the next morning; the first run after that records them,
+and later scheduled runs that day stop without contacting NetEase.
 
 music.json holds:
   streams  all-time plays                       (dashboard)
@@ -11,16 +12,16 @@ music.json holds:
   top      the three most-played songs, each with all-time streams (dashboard)
            and likes (public)
   charted  songs that made a NetEase chart        (dashboard)
-  latest   the newest release                   (public)
+  latest   the newest release (public; keeps its last value when NetEase
+           refuses the album list)
   daily    one entry per Beijing day: plays and likes NetEase reports for
-           that day (dashboard, recorded only with --daily)
+           that day (dashboard)
 
 The dashboard needs a logged-in cookie in NETEASE_COOKIE (a GitHub Actions
 secret). Without it, or if it has expired, only the public parts update, the
 rest keep their last values, and an expired login exits 1 so GitHub sends a
 notice. The cookie is never printed, and earnings fields are never read.
 """
-import argparse
 import datetime
 import json
 import os
@@ -36,6 +37,7 @@ DATA = Path(__file__).resolve().parent.parent / "music.json"
 BEIJING = datetime.timezone(datetime.timedelta(hours=8))
 UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36"
 KEEP_DAYS = 400
+REFRESH_HOUR = 9  # Beijing hour when NetEase publishes the previous day
 
 
 def request(path, cookie=None, form=None):
@@ -65,23 +67,27 @@ def cover(url):
     return re.sub(r"^https?://p\d+\.music\.126\.net/", "https://p1.music.126.net/", url) + "?param=112y112"
 
 
-def fetch_public():
-    """Online songs and the newest release."""
-    songs = request(f"/api/v1/artist/{ARTIST_ID}")["hotSongs"]
-    if not songs:
-        raise ValueError("no songs returned")
-    albums = request(f"/api/artist/albums/{ARTIST_ID}?limit=500")["hotAlbums"]
-    if not albums:
-        raise ValueError("no releases returned")
+def public_list(path, key):
+    body = request(path)
+    if not body.get(key):
+        raise ValueError(f"{path} answered code={body.get('code')} message={body.get('message')!r}")
+    return body[key]
+
+
+def fetch_songs():
+    return public_list(f"/api/v1/artist/{ARTIST_ID}", "hotSongs")
+
+
+def fetch_latest():
+    albums = public_list(f"/api/artist/albums/{ARTIST_ID}?limit=500", "hotAlbums")
     newest = max(albums, key=lambda a: a["publishTime"])
     released = datetime.datetime.fromtimestamp(newest["publishTime"] / 1000, BEIJING).date()
-    latest = {
+    return {
         "id": newest["id"],
         "name": newest["name"],
         "date": released.isoformat(),
         "cover": cover(newest.get("picUrl")),
     }
-    return songs, latest
 
 
 def public_likes(song_id):
@@ -94,7 +100,7 @@ def public_likes(song_id):
 def fetch_dashboard(cookie, songs):
     """All-time totals, yesterday's numbers, and the three most-played songs."""
     total = dashboard("/api/nmusician/statistics/songs/total", cookie)
-    yesterday = dashboard("/api/nmusician/statistics/songs/daily", cookie)["indexs"]
+    yesterday = dashboard("/api/nmusician/statistics/songs/daily", cookie).get("indexs")
 
     def plays(song):
         data = dashboard(
@@ -133,25 +139,39 @@ def fetch_dashboard(cookie, songs):
         "likes": likes,
         "top": top,
         "charted": charted,
-        "yesterday": {"streams": yesterday.get("play"), "likes": yesterday.get("collect")},
+        # None when NetEase has not published the day yet.
+        "yesterday": yesterday and {"streams": yesterday.get("play"), "likes": yesterday.get("collect")},
     }
 
 
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--daily", action="store_true", help="record yesterday's numbers (scheduled run)")
-    args = parser.parse_args()
-
     data = json.loads(DATA.read_text(encoding="utf-8")) if DATA.exists() else {}
     before = json.dumps(data, sort_keys=True)
     status = 0
 
+    now = datetime.datetime.now(BEIJING)
+    published = now.hour >= REFRESH_HOUR
+    day = (now - datetime.timedelta(hours=REFRESH_HOUR, days=1)).date().isoformat()
+    recorded = any(d["date"] == day for d in data.get("daily", []))
+    if recorded and os.environ.get("GITHUB_EVENT_NAME") == "schedule":
+        print(f"{day} is already recorded, nothing to do")
+        return 0
+
     try:
-        songs, latest = fetch_public()
+        songs = fetch_songs()
     except Exception as exc:  # network error, blocked request, changed API
         print(f"::error::Could not read public NetEase data, leaving music.json unchanged: {exc}")
         return 1
-    data["latest"] = latest
+    try:
+        data["latest"] = fetch_latest()
+    except Exception as exc:  # only the release date needs this list, so carry on
+        print(f"::warning::Could not read the release list, keeping the last one: {exc}")
+        # Album ids grow over time, so a higher one is a release we cannot date.
+        newest = max((s["al"] for s in songs), key=lambda al: al["id"])
+        if newest["id"] > data.get("latest", {}).get("id", 0):
+            print(f"::error::New release {newest['name']!r} (album {newest['id']}): "
+                  "set \"latest\" in music.json by hand, NetEase is refusing the release list.")
+            status = 1
 
     raw = os.environ.get("NETEASE_COOKIE", "").strip()
     if raw:
@@ -160,8 +180,9 @@ def main():
             dash = fetch_dashboard(cookie, songs)
             data["streams"], data["likes"], data["top"] = dash["streams"], dash["likes"], dash["top"]
             data["charted"] = dash["charted"]
-            if args.daily:
-                day = (datetime.datetime.now(BEIJING).date() - datetime.timedelta(days=1)).isoformat()
+            if not (published and dash["yesterday"]):
+                print(f"::warning::NetEase has not published the numbers for a new day yet ({now:%H:%M} in Beijing).")
+            else:
                 entry = {"date": day, **dash["yesterday"]}
                 daily = [d for d in data.get("daily", []) if d["date"] != day] + [entry]
                 data["daily"] = sorted(daily, key=lambda d: d["date"])[-KEEP_DAYS:]
@@ -175,7 +196,7 @@ def main():
     data.pop("snapshot", None)
     data.setdefault("daily", [])
     print("streams:", data.get("streams"), "| likes:", data.get("likes"),
-          "| top:", [t["name"] for t in data.get("top", [])], "| latest:", latest["name"])
+          "| top:", [t["name"] for t in data.get("top", [])], "| latest:", data.get("latest", {}).get("name"))
     if json.dumps(data, sort_keys=True) != before:
         DATA.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
         print("updated music.json")

@@ -123,10 +123,23 @@
     const trim = x => x.toFixed(1).replace(/\.0$/, '');
     const compact = v => v === 0 ? '0' : v >= 1e6 ? trim(v / 1e6) + 'M' : trim(v / 1e3) + 'K';
 
+    // Up to 30 calendar days ending at the newest entry; a missed day stays as a gap.
+    function lastDays(daily) {
+        if (!daily.length) return [];
+        const byDate = new Map(daily.map(d => [d.date, d]));
+        const end = toDate(daily[daily.length - 1].date);
+        const days = [];
+        for (let i = 29; i >= 0; i--) {
+            const date = new Date(end - i * 864e5).toISOString().slice(0, 10);
+            if (date >= daily[0].date) days.push(byDate.get(date) || { date });
+        }
+        return days;
+    }
+
     function drawChart(box) {
         const key = box.dataset.key;
         const area = box.querySelector('.chart-area');
-        const days = (data.daily || []).slice(-30);
+        const days = lastDays(data.daily || []);
         const values = days.map(d => d[key]);
         const known = values.filter(v => v != null);
 
