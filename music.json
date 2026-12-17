@@ -38,6 +38,41 @@
    "likes": 570
   },
   {
+   "date": "2026-12-09",
+   "streams": 9003,
+   "likes": null
+  },
+  {
+   "date": "2026-12-10",
+   "streams": 7681,
+   "likes": null
+  },
+  {
+   "date": "2026-12-11",
+   "streams": 7777,
+   "likes": null
+  },
+  {
+   "date": "2026-12-12",
+   "streams": 9897,
+   "likes": null
+  },
+  {
+   "date": "2026-12-13",
+   "streams": 7484,
+   "likes": null
+  },
+  {
+   "date": "2026-12-14",
+   "streams": 6112,
+   "likes": null
+  },
+  {
+   "date": "2026-12-15",
+   "streams": 5593,
+   "likes": null
+  },
+  {
    "date": "2026-12-16",
    "streams": 5877,
    "likes": 581
@@ -62,7 +97,7 @@
    "id": 2138918587,
    "name": "Lightning Moment",
    "streams": 876282,
-   "likes": 32991,
+   "likes": 32995,
    "cover": "https://p1.music.126.net/pfiIK4EoBJKBOKxFYzNxuA==/109951169440161970.jpg?param=112y112"
   }
  ],
