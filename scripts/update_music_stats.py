@@ -15,7 +15,8 @@ music.json holds:
   latest   the newest release (public; keeps its last value when NetEase
            refuses the album list)
   daily    one entry per Beijing day: plays and likes NetEase reports for
-           that day (dashboard)
+           that day (dashboard). Days the job missed get their plays from
+           NetEase's play history; likes have no history, so they stay null.
 
 The dashboard needs a logged-in cookie in NETEASE_COOKIE (a GitHub Actions
 secret). Without it, or if it has expired, only the public parts update, the
@@ -144,6 +145,26 @@ def fetch_dashboard(cookie, songs):
     }
 
 
+def fill_missed_days(daily, last, cookie):
+    """Add plays for days between the first entry and `last` that were never recorded."""
+    have = {d["date"] for d in daily}
+    first = min(have, default=last)
+    span = (datetime.date.fromisoformat(last) - datetime.date.fromisoformat(first)).days + 1
+    if len([d for d in have if d <= last]) >= span:
+        return daily
+    path = "/api/creator/musician/play/count/statistic/data/trend/get"
+    history = request(path, cookie, {"startTime": first, "endTime": last})
+    if history.get("code") != 200 or not isinstance(history.get("data"), list):
+        raise ValueError(f"{path} answered code={history.get('code')} message={history.get('message')!r}")
+    missed = [
+        {"date": h["dateTime"], "streams": int(h["dataValue"]), "likes": None}
+        for h in history["data"]
+        if first <= h["dateTime"] <= last and h["dateTime"] not in have
+    ]
+    print("filled from play history:", [d["date"] for d in missed])
+    return sorted(daily + missed, key=lambda d: d["date"])
+
+
 def main():
     data = json.loads(DATA.read_text(encoding="utf-8")) if DATA.exists() else {}
     before = json.dumps(data, sort_keys=True)
@@ -152,7 +173,7 @@ def main():
     now = datetime.datetime.now(BEIJING)
     published = now.hour >= REFRESH_HOUR
     day = (now - datetime.timedelta(hours=REFRESH_HOUR, days=1)).date().isoformat()
-    recorded = any(d["date"] == day for d in data.get("daily", []))
+    recorded = any(d["date"] == day and d["likes"] is not None for d in data.get("daily", []))
     if recorded and os.environ.get("GITHUB_EVENT_NAME") == "schedule":
         print(f"{day} is already recorded, nothing to do")
         return 0
@@ -187,6 +208,10 @@ def main():
                 daily = [d for d in data.get("daily", []) if d["date"] != day] + [entry]
                 data["daily"] = sorted(daily, key=lambda d: d["date"])[-KEEP_DAYS:]
                 print("daily entry:", entry)
+                try:
+                    data["daily"] = fill_missed_days(data["daily"], day, cookie)[-KEEP_DAYS:]
+                except Exception as exc:
+                    print(f"::warning::Could not fill in missed days: {exc}")
         except Exception as exc:
             print(f"::error::Could not read the musician dashboard (has the NetEase login expired?): {exc}")
             status = 1
