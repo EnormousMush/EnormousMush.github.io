@@ -1,6 +1,6 @@
 {
- "streams": 13823900,
- "likes": 694885,
+ "streams": 13829318,
+ "likes": 695175,
  "daily": [
   {
    "date": "2026-12-02",
@@ -131,28 +131,33 @@
    "date": "2026-12-27",
    "streams": 6414,
    "likes": 431
+  },
+  {
+   "date": "2026-12-28",
+   "streams": 5418,
+   "likes": 290
   }
  ],
  "top": [
   {
    "id": 1841800500,
    "name": "Redbone",
-   "streams": 5108585,
-   "likes": 181832,
+   "streams": 5113013,
+   "likes": 181978,
    "cover": "https://p1.music.126.net/WgKSVBBl_qTrIX3u6LZTsw==/109951165941604250.jpg?param=112y112"
   },
   {
    "id": 1474420526,
    "name": "Morning Routine",
-   "streams": 3177763,
-   "likes": 23545,
+   "streams": 3177872,
+   "likes": 23544,
    "cover": "https://p1.music.126.net/Gq3-3lnUJJt8TC1W7UTywg==/109951165576156580.jpg?param=112y112"
   },
   {
    "id": 2138918587,
    "name": "Lightning Moment",
-   "streams": 884201,
-   "likes": 34543,
+   "streams": 884752,
+   "likes": 34593,
    "cover": "https://p1.music.126.net/pfiIK4EoBJKBOKxFYzNxuA==/109951169440161970.jpg?param=112y112"
   }
  ],
